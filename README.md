@@ -1,32 +1,44 @@
 # goldfinch
 
-A small delta robot for nail art. It places dots of gel polish, and later brush strokes, using 9 g servos and 3D-printed flexures instead of bearings.
+A small delta robot that dots gel polish onto a nail. Three 9 g servos drive it, and 3D-printed flexures replace every joint below them.
 
-**Status: ideas and a kinematic model. Nothing has been printed or measured yet.**
+![goldfinch dotting a press-on nail](docs/img/hero.jpg)
 
-![One leg of the proposed delta, to scale](docs/leg.svg)
+**Status: designed and simulated, not built.** Nothing has been printed or measured yet.
 
-## Target
+![The robot dotting a flower](docs/img/loop.webp)
+
+## The design
 
 | | |
 |---|---|
+| Size | 120 mm across, 113 mm tall, plus the top of the tool |
+| Printed pieces | 8 (6 different parts) |
+| Hardware | 12 M3 screws, 11 heat-set inserts, and the small screws that come with the servos |
 | Work area | 20 mm diameter, 10 mm tall (one nail) |
-| Dot placement | 0.15 mm repeatability, so 0.5 mm dots look deliberate |
-| Actuators | three 9 g servos, metal gear preferred |
-| Structure | PETG flexures, PLA frame, TPU where something should give |
-| Hardware | M3 screws and heat-set inserts |
-| Printer | Prusa Core One |
+| Drive | servo horns bolted straight to the arms |
+| Expected error | up to 0.38 mm sideways and 0.16 mm in height with MG90S servos, 0.76 mm and 0.32 mm with SG90s |
+| Controller | Raspberry Pi Pico |
+
+The error figures cover only the servo's dead band, with all three servos off in the worst direction. Gear play and flex will add to them, so plan for dots of about 1 mm at first.
+
+The forearms and tool platform print flat as one piece, then fold up. [docs/design.md](docs/design.md) covers the parts, printing, assembly and what is still unproven.
 
 ## Where to look
 
-- [docs/ideas.md](docs/ideas.md): the concepts, the recommended one, the build order and open questions
-- [sim/delta.py](sim/delta.py): kinematics, workspace, hinge strain and servo-error budget
-- [sim/sketch.py](sim/sketch.py): regenerates the drawing above
+- [docs/design.md](docs/design.md): how it works, parts list, printing and assembly
+- [docs/ideas.md](docs/ideas.md): background, alternatives and the test plan
+- [cad/goldfinch.sc](cad/goldfinch.sc): the SolidCraft model, generated from [cad/design.py](cad/design.py)
+- [sim/delta.py](sim/delta.py): motion, workspace, flexure strain and servo error
+
+## Rebuild it
+
+Needs Python 3 and SolidCraft. Rendering and the motion check also need Blender. The scripts expect macOS paths; set `SOLIDCRAFT_CLI` if yours differs.
 
 ```bash
-python3 sim/delta.py
-python3 sim/delta.py --search
+python3 sim/delta.py                 # motion and error numbers
+python3 cad/build.py --links         # model, STEP file and print-ready STLs in cad/stl/
+python3 cad/check.py                 # overlapping parts, missing or loose pieces
+blender -b --factory-startup -P render/clearance.py -- 0/1    # collisions while moving
 cd sim && python3 -m unittest
 ```
-
-No packages needed beyond Python 3.

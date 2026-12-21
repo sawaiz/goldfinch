@@ -3,7 +3,7 @@
 
 Frame: millimetres, z up, origin at the centre of the hip-hinge plane. The tool hangs
 below, so z is negative. Legs sit at azimuth 270/30/150 deg, so
-one faces the user (-y) and the posts stand between them. Arm angle theta is
+one faces the user (-y) and the frame's legs stand between them. Arm angle theta is
 measured down from horizontal, with the arm pointing outward.
 
     python3 sim/delta.py            budget for the baseline geometry
@@ -166,45 +166,46 @@ def hinge_strain(thickness, length, swing_deg):
     return thickness * math.radians(swing_deg / 2) / (2 * length)
 
 
-BASELINE, BASELINE_Z = Delta(offset=20, arm=40, forearm=80, gap=11), -80.0
-SERVO_TRAVEL = 150.0  # usable degrees, staying off the end stops
+BASELINE, BASELINE_Z = Delta(offset=16, arm=16, forearm=52, gap=11), -49.0
+DEAD_BAND_US = {"SG90": 10, "MG90S": 5}    # datasheet values
+US_PER_DEG = 10.55                         # typical 9 g servo: about 1900 us over 180 deg
+# name, thickness, leaf length, which swing bends it
+LEAVES = (("knee", 0.40, 8.0, "knee_swing"), ("ankle", 0.40, 7.0, "ankle_swing"), ("side", 0.45, 7.0, "side"))
+
+
+def leaf_strains(a):
+    """Peak strain of every leaf type; side leaves bend both ways from straight."""
+    return {n: hinge_strain(t, ln, a[k] * (2 if k == "side" else 1)) for n, t, ln, k in LEAVES}
 
 
 def report(robot=BASELINE, z=BASELINE_Z):
     a = analyse(robot, z)
-    ratio = SERVO_TRAVEL / a["hip_swing"]
     print(robot, f"z_mid={z}")
     for k, v in a.items():
         print(f"  {k:11s} {v:7.2f}")
-    print(f"  best reduction for {SERVO_TRAVEL:.0f} deg of servo travel: {ratio:.1f}:1")
-    print("\n  effective servo error -> worst-case tool error (mm)")
-    print("  servo deg   direct XY   direct Z   reduced XY   reduced Z")
-    for e in (2.0, 1.0, 0.5, 0.25):
-        print(f"  {e:9.2f}{e*a['xy_per_deg']:12.2f}{e*a['z_per_deg']:11.2f}"
-              f"{e*a['xy_per_deg']/ratio:13.3f}{e*a['z_per_deg']/ratio:12.3f}")
-    print("\n  hinge strain as designed")
-    for name, thick, length, swing in (("hip", .45, 8, a["hip_swing"]), ("knee", .4, 6, a["knee_swing"]),
-                                       ("ankle", .4, 6, a["ankle_swing"]), ("side", .45, 6, 2*a["side"])):
-        print(f"  {name:6s} {thick} x {length} mm  {100*hinge_strain(thick, length, swing):.2f} %")
+    print("\n  worst-case tool error when all three servos stop at the edge of their dead band (mm)")
+    for name, us in DEAD_BAND_US.items():
+        e = us / US_PER_DEG
+        print(f"  {name:6s} {e:.2f} deg   XY {e*a['xy_per_deg']:.2f}   Z {e*a['z_per_deg']:.2f}")
+    print("\n  leaf strain as designed")
+    for n, e in leaf_strains(a).items():
+        print(f"  {n:6s} {100*e:.2f} %")
 
 
 def search():
+    """Direct-drive delta, printable leaves: smallest dead-band error with every strain below 1.35 %."""
     rows = []
-    for off, arm, fore in itertools.product((5, 10, 15, 20, 25), (20, 25, 30, 35, 40),
-                                             (45, 50, 60, 70, 80)):
-        for z in range(-100, -25, 5):
-            r = Delta(off, arm, fore)
-            a = analyse(r, z)
-            if a and a["theta_min"] > -45 and a["theta_max"] < 80:
-                # Error left after a reduction that uses the whole servo stroke. Scoring XY
-                # alone picks near-singular poses with terrible Z, so score both.
-                gain = math.hypot(a["xy_per_deg"], a["z_per_deg"])
-                rows.append((gain*a["hip_swing"]/SERVO_TRAVEL, off, arm, fore, z, a))
-    rows.sort(key=lambda r: r[0])
-    print("score  XY     Z   (mm per servo deg) | offset arm forearm z | hip knee side (deg)")
-    for e, off, arm, fore, z, a in rows[:20]:
-        k = a["hip_swing"] / SERVO_TRAVEL
-        print(f"{e:.3f} {a['xy_per_deg']*k:.3f} {a['z_per_deg']*k:.3f} | {off} {arm} {fore} {z}"
+    for off, arm, fore in itertools.product((8, 12, 16, 20, 24), (12, 14, 16, 18, 20, 24), (48, 52, 56, 60, 64)):
+        for z in range(-84, -24, 3):
+            a = analyse(r := Delta(off, arm, fore, 11), z)
+            if a and a["theta_min"] > -35 and a["theta_max"] < 100 and max(leaf_strains(a).values()) < 0.0135:
+                # XY alone picks near-singular poses with terrible Z, so score both
+                rows.append((math.hypot(a["xy_per_deg"], a["z_per_deg"]), r, z, a))
+    rows.sort(key=lambda q: q[0])
+    e = DEAD_BAND_US["MG90S"] / US_PER_DEG
+    print("MG90S dead band: XY    Z  | offset arm forearm z | hip knee side (deg)")
+    for _, r, z, a in rows[:20]:
+        print(f"{'':16s}{a['xy_per_deg']*e:.2f}  {a['z_per_deg']*e:.2f} | {r.offset} {r.arm} {r.forearm} {z}"
               f" | {a['hip_swing']:.0f} {a['knee_swing']:.0f} {a['side']:.0f}")
 
 

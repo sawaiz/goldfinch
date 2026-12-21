@@ -8,6 +8,7 @@ import math
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -16,8 +17,6 @@ sys.path.insert(0, str(ROOT / "cad"))
 import design as G  # noqa: E402
 
 D, LINKS = G.D, ROOT / "cad" / "build" / "links"
-F0 = math.atan2(G.FOREARM_DIR[1], G.FOREARM_DIR[0])
-RATIO = G.SECTOR_R / G.DRUM_R
 
 
 def plane_rot(cx, cz, ang, tx=0.0, tz=0.0):
@@ -49,10 +48,8 @@ class Leg:
         al = math.asin(y / D.rod)
         du = D.rod * (math.cos(al) - 1)
         inv = NEUTRAL.inverted()
-        m = {"arm": plane_rot(G.HIP, 0, -self.dt), "block": Matrix(), "body": Matrix(),
-             "strap_block": plane_rot(G.HIP, 0, -self.dt), "bar_top": self.F @ inv,
+        m = {"arm": plane_rot(G.HIP, 0, -self.dt), "fixed": Matrix(), "bar_top": self.F @ inv,
              "bar_bot": self.F @ Matrix.Translation((du, y, 0)) @ inv,
-             "drum": plane_rot(*G.DRUM, -self.dt*RATIO), "fixed": Matrix(),
              "platform": Matrix.Translation((x, y, z - G.Z_MID))}
         for name, v in (("rod_a", -G.ROD_Y), ("rod_b", G.ROD_Y)):
             piv = Matrix.Translation((D.gap, v, 0))
@@ -90,52 +87,27 @@ def ribbon(left, right, lift):
 
 
 def leaves(leg):
-    """(name, colour part, verts, faces) for every flexible piece of a leg, in the leg frame."""
-    out, k, h = [], G.LEAF/2, G.ARM_W/2
-    m, y3 = leg.m, lambda y0, y1: (lambda p, e: (p.x, (y0, y1)[e], p.y))
+    """(name, colour part, verts, faces) for every leaf of a leg, in the leg frame."""
+    out, h, m, d = [], G.LEAF_W/2, leg.m, G.FOREARM_DIR
     xz = lambda mat, p: (lambda q: (q.x, q.z))(mat @ Vector((p[0], 0, p[1])))
-    dxz = lambda mat, d: (lambda q: (q.x, q.z))(mat.to_3x3() @ Vector((d[0], 0, d[1])))
-    L = G.HIP_LEAF / 2
-    out.append(("hip", "Arm", *ribbon(*bent((G.HIP-L, 0), (1, 0), xz(m["arm"], (G.HIP+L, 0)),
-                                           dxz(m["arm"], (1, 0)), G.HIP_T/2), y3(-h, h))))
-    d = G.FOREARM_DIR
-    for name, u, ma, mb in (("knee", 0, m["arm"], m["bar_top"]), ("ankle", D.forearm, m["bar_bot"], m["platform"])):
-        a, b = (G.fore_point(u + s*k, 0, G.LEAF_T/2) for s in (-1, 1))
-        yy = (lambda y0, y1: y3(y0 + (leg.y if u else 0), y1 + (leg.y if u else 0)))(-h, h)
-        out.append((name, "Forearm", *ribbon(*bent(xz(ma, (a[0], a[2])), dxz(ma, d), xz(mb, (b[0], b[2])),
-                                                  dxz(mb, d), G.LEAF_T/2, root=0), yy)))
-    lift = lambda p, e: tuple(leg.F @ Vector((p.x, p.y, 4*e)))
-    c, s = math.cos(leg.al), math.sin(leg.al)
+    dxz = lambda mat, q: (lambda q: (q.x, q.z))(mat.to_3x3() @ Vector((q[0], 0, q[1])))
+    pt = lambda u: (lambda q: (q[0], q[2]))(G.fore_point(u, 0, 0))
+    out.append(("knee", "Star", *ribbon(
+        *bent(xz(m["arm"], pt(-G.K)), dxz(m["arm"], d), xz(m["bar_top"], pt(G.K)), dxz(m["bar_top"], d), G.LEAF_T/2, root=0),
+        lambda p, e: (p.x, (-h, h)[e], p.y))))
+    out.append(("ankle", "Star", *ribbon(
+        *bent(xz(m["bar_bot"], pt(G.E - G.KA)), dxz(m["bar_bot"], d), xz(m["platform"], (G.PLAT - G.KA, G.Z_MID)),
+              (-1, 0), G.LEAF_T/2, root=0),
+        lambda p, e: (p.x, (-h, h)[e] + leg.y, p.y))))
+    lift = lambda p, e: tuple(leg.F @ Vector((p.x, p.y, (G.W0, G.W1)[e])))
+    c, s, k = math.cos(leg.al), math.sin(leg.al), G.KS
     for v in (-G.ROD_Y, G.ROD_Y):
         g, r = D.gap, D.rod
-        out.append((f"side{v}", "Forearm", *ribbon(*bent((g-k, v), (1, 0), (g + k*c, v + k*s), (c, s),
-                                                          G.SIDE_T/2, root=0), lift)))
+        out.append((f"side{v}", "Star", *ribbon(*bent((g-k, v), (1, 0), (g + k*c, v + k*s), (c, s),
+                                                       G.SIDE_T/2, root=0), lift)))
         e = (g + r*c, v + r*s)
-        out.append((f"side{v}b", "Forearm", *ribbon(*bent((e[0] - k*c, e[1] - k*s), (c, s), (e[0] + k, e[1]), (1, 0),
-                                                           G.SIDE_T/2, root=0), lift)))
-    dt = math.degrees(leg.dt)
-    inner = G.arc(G.SECTOR_R, 119 - dt, 90, (G.HIP, 0)) + G.arc(G.DRUM_R, 90, G.DRUM_END - dt*RATIO, G.DRUM, 6)
-    outer = (G.arc(G.SECTOR_R + .25, 119 - dt, 90, (G.HIP, 0))
-             + G.arc(G.DRUM_R + .25, 90, G.DRUM_END - dt*RATIO, G.DRUM, 6))
-    w = G.STRAP_W / 2
-    out.append(("strap", "Strap", *ribbon([Vector(p) for p in inner], [Vector(p) for p in outer], y3(-w, w))))
-    low = m["arm"] @ Vector((G.lx, 0, G.notch))
-    a = G.LOOP[0]/2
-    for i, off in enumerate((-1.9, 1.9)):
-        yh, zh, zl = G.HOOK_Y, G.HOOK_Z, low.z
-        mid = [Vector(q) for q in ((yh, zh), (yh, zl - a), (-yh, zl - a), (-yh, zh))]
-        ins = [Vector((yh-a, zh)), Vector((yh-a, zl)), Vector((-yh+a, zl)), Vector((-yh+a, zh))]
-        ous = [Vector((yh+a, zh)), Vector((yh+a, zl-2*a)), Vector((-yh-a, zl-2*a)), Vector((-yh-a, zh))]
-        sag = (low.x - G.lx)
-
-        def put(p, e, off=off, zl=zl, zh=zh):
-            f = max(0.0, min(1.0, (zh - p.y) / (zh - zl)))
-            return (G.lx + off + sag*f + (e - .5)*G.LOOP[1], p.x, p.y)
-        out.append((f"loop{i}", "Return loop", *ribbon(ins, ous, put)))
-    for i, y in enumerate((-G.HOOK_Y, G.HOOK_Y)):
-        o = [Vector(q) for q in G.arc(1.9 + G.LOOP[1]/2, 0, 180, (G.lx, G.HOOK_Z), 15)]
-        n = [Vector(q) for q in G.arc(1.9 - G.LOOP[1]/2, 0, 180, (G.lx, G.HOOK_Z), 15)]
-        out.append((f"eye{i}", "Return loop", *ribbon(n, o, y3(y - a, y + a))))
+        out.append((f"side{v}b", "Star", *ribbon(*bent((e[0] - k*c, e[1] - k*s), (c, s), (e[0] + k, e[1]), (1, 0),
+                                                        G.SIDE_T/2, root=0), lift)))
     return out
 
 
@@ -156,6 +128,18 @@ def screw_mesh(length):
     return v, f
 
 
+def smooth(me, weld=False):
+    """Smooth shading that keeps edges sharper than 30 degrees."""
+    if weld:
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+        bm.to_mesh(me)
+        bm.free()
+    me.shade_smooth()
+    me.set_sharp_from_angle(angle=math.radians(30))
+
+
 class Rig:
     """Blender objects for the whole machine. pose() moves them; `explode` offsets are optional."""
 
@@ -166,13 +150,11 @@ class Rig:
         self.color = {}
         for m in meta["links"]:
             self.color.setdefault(m["part"], (m["color"], m["mat"]))
-            if m["part"] in ("Strap", "Return loop") and m["link"] in ("strap", "loop"):
-                continue                                          # redrawn per pose
             before = set(bpy.data.objects)
             bpy.ops.wm.stl_import(filepath=str(LINKS / m["file"]))
             ob = (set(bpy.data.objects) - before).pop()
             self._dress(ob, m["part"])
-            link = "drum" if m["part"] == "Drum" else "fixed" if m["link"] in ("body", "block") else m["link"]
+            link = "fixed" if m["link"] == "body" else m["link"]
             for i in (range(3) if m["legs"] else (None,)):
                 o = ob if not i else ob.copy()
                 if i:
@@ -185,7 +167,7 @@ class Rig:
         for n, s in enumerate(meta["screws"]):
             if s["len"] not in meshes:
                 me = bpy.data.meshes.new(f"M3x{s['len']}")
-                me.from_pydata(*[x if i != 1 else [] for i, x in enumerate((screw_mesh(s["len"])[0], [], screw_mesh(s["len"])[1]))])
+                me.from_pydata(screw_mesh(s["len"])[0], [], screw_mesh(s["len"])[1])
                 me.materials.append(self.mat("Screw", G.STEEL, "steel"))
                 meshes[s["len"]] = me
             q = (-Vector(s["dir"])).to_track_quat("Z", "Y").to_matrix().to_4x4()
@@ -193,22 +175,23 @@ class Rig:
             for i in (range(3) if s["legs"] else (None,)):
                 o = bpy.data.objects.new(f"Screw|{s['link']}|{'' if i is None else i}|{n}", meshes[s["len"]])
                 bpy.context.collection.objects.link(o)
+                o["home"] = s["home"]
                 self.items.append((o, "Screw", s["link"], i, local))
+        for me in meshes.values():
+            smooth(me)
 
     def _dress(self, ob, part):
+        smooth(ob.data, weld=True)
         ob.data.materials.clear()
         ob.data.materials.append(self.mat(part, *self.color[part]))
 
-    def pose(self, tip, palette=0.0, press=0.0, explode=None):
-        """tip: tool tip (world). palette: 0 parked .. 1 under the tool. press: spring travel, mm."""
+    def pose(self, tip, press=0.0, explode=None, pull=0.0):
+        """tip: tool tip (world). press: spring travel, mm. pull: screws backed out, mm."""
         p = (tip[0], tip[1], tip[2] + G.TOOL - press)
         legs = [Leg(p, i) for i in range(3)]
         shift = Matrix.Translation((p[0], p[1], p[2] - G.Z_MID))
-        a = math.radians(G.PARK * palette)
-        piv = Matrix.Translation((*G.PIV, 0))
         world = {"fixed": Matrix(), "platform": shift, "disc": shift,
-                 "tool": Matrix.Translation((0, 0, press)) @ shift,
-                 "palette": piv @ Matrix.Rotation(a, 4, "Z") @ piv.inverted()}
+                 "tool": Matrix.Translation((0, 0, press)) @ shift}
         off = explode or (lambda part, leg: Vector((0, 0, 0)))
         for o, part, link, i, local in self.items:
             if i is None:
@@ -217,10 +200,12 @@ class Rig:
                 m = Matrix.Rotation(G.AZIMUTHS[i], 4, "Z") @ legs[i].m[link]
             home = o.get("home", part)
             o.matrix_world = Matrix.Translation(off(home, i)) @ m @ local
+            if part == "Screw":
+                o.matrix_world = o.matrix_world @ Matrix.Translation((0, 0, pull))
         for name, verts in self.disc.items():
             o = bpy.data.objects[name]
             for v, c in zip(o.data.vertices, verts):
-                s = max(0.0, min(1.0, (12.2 - math.hypot(c[0], c[1])) / 5.0))
+                s = max(0.0, min(1.0, (12.4 - math.hypot(c[0], c[1])) / 5.2))
                 v.co.z = c[2] + press * (3*s*s - 2*s**3)
             o.data.update()
         for i, leg in enumerate(legs):
@@ -229,6 +214,7 @@ class Rig:
                 me = bpy.data.meshes.new(key)
                 me.from_pydata(v, [], f)
                 me.materials.append(self.mat(part, *self.color[part]))
+                smooth(me)
                 o = self.soft.get(key)
                 if o is None:
                     o = self.soft[key] = bpy.data.objects.new(key, me)

@@ -1,6 +1,8 @@
-# Initial ideas
+# Ideas and background
 
-Numbers marked † are calculated by `sim/delta.py` or by hand from the stated inputs. Nothing here has been measured on hardware.
+**Where this ended up:** the current design is a compact direct-drive delta, described in [design.md](design.md). It trades precision for size and easy assembly. This page keeps the reasoning, the alternatives and the test plan.
+
+Numbers marked † are calculated from the stated inputs, some of them for the earlier 40 mm arm. Nothing here has been measured on hardware.
 
 ## The main problem is the servo, not the joints
 
@@ -8,7 +10,7 @@ Flexures remove play from the joints. They do nothing about the servo's own erro
 
 - Third-party datasheets mostly list a dead band of 10 µs for the SG90 and 5 µs for the MG90S. At about 10.6 µs per degree, that is roughly 0.95° and 0.47°, before gear play.
 - With a servo driving a 40 mm arm directly, 0.95° becomes up to **1.4 mm** at the tool†. That is wider than the dots.
-- Link lengths hardly help. The best 20 layouts in the search are within about 1% of each other†.
+- Shorter arms help. The current 16 mm arm brings it down to 0.76 mm†.
 
 Three things do help:
 
@@ -36,17 +38,17 @@ These are worst-case XY errors with all three legs wrong at once. They cover ste
 
 ## Concepts
 
-### A. Strap-reduced flexure delta (recommended)
+### A. Strap-reduced flexure delta (first version)
 
-This is the drawing in the README. Each servo turns an 8 mm radius drum, and a strap pulls a 39 mm radius sector on the arm. A printed spring pulls the other way.
+This was modelled in full and is in the history at commit `41cd906`. Each servo turns an 8 mm radius drum, and a strap pulls a 40 mm radius sector on the arm. A printed spring pulls the other way.
 
 - **For:** it is the robot we want, all motors stay on the base, and the strap gives reduction without gear play.
 - **Against:** straps wear out, there are many hinges to tune, and the three legs share every move, so errors combine.
-- **Strap material:** PETG at 0.2 mm, or braided fishing line. TPU is out: a 0.8 x 6 mm strap would stretch about 1.4 mm under 3 N†.
+- **Strap material:** PETG at 0.15 mm, or braided fishing line. TPU is out: a 0.8 x 6 mm strap would stretch about 1.4 mm under 3 N†.
 
-### B. Direct-drive delta with a TPU centre
+### B. Direct-drive delta (chosen)
 
-Essentially DeltaZ with a tool holder. Expect errors around 1 mm, but it prints quickly and lets us develop firmware, calibration and gel handling while A is being designed.
+Close to DeltaZ, with a tool holder and a folded PETG star instead of a TPU centre. It is the smallest and has the fewest parts, but it passes the servo's full error to the tool.
 
 ### C. Flexure XY stage with a separate Z
 
@@ -54,7 +56,7 @@ Closest to Zimeng's layout. X and Y do not share error, so the same servo step g
 
 ### Add-ons for any of them
 
-- **Swap the actuator.** Make the drum and strap a standard module, so a 28BYJ-48 geared stepper fits where a servo did. It is the cheapest large improvement in the table, but it needs homing.
+- **Swap the actuator.** A 28BYJ-48 geared stepper could replace each servo. It is the cheapest large improvement in the table, but it needs homing.
 - **Arm encoders.** An AS5600 magnetic sensor on each arm shows where the arm really is, so firmware can correct the servo.
 - **Roll the finger.** The edge of a nail slopes 47° to 73° for published nail sizes†, and a delta keeps its tool vertical. A fourth servo could roll the finger rest so the tool meets the surface squarely.
 
@@ -69,7 +71,7 @@ Start with dots. A dot only needs an accurate position at the moment of contact,
 | Syringe and blunt needle | no dipping | stringing, plus another actuator on the tool |
 
 - **Springy tool holder.** Mount the tool on a soft vertical flexure. It absorbs Z error, limits force on the nail and can act as a touch sensor.
-- **Palette that swings in.** Bring the gel wells under the raised tool with a small servo. Reaching out to fixed wells would enlarge the work area and cost precision.
+- **Palette that swings in.** Left out of the compact version, so the tool is dipped by hand for now. Bring the gel wells under the raised tool with a small servo. Reaching out to fixed wells would enlarge the work area and cost precision.
 - **Time.** Gel stays wet until cured, so there is no rush. A 12 x 16 mm nail at 0.6 mm spacing is about 530 dots†.
 - **Keep the wells covered.** Stray UV or daylight will start curing them.
 
@@ -83,24 +85,20 @@ Start with dots. A dot only needs an accurate position at the moment of contact,
 Each step has a result that decides whether to continue.
 
 1. **Servo bench test.** Tape a laser pointer to the horn, aim it at a wall 2 m away, and approach the same angle from both sides, with and without a rubber-band preload. *Go:* preloaded repeatability of 0.5° or better.
-2. **Flexure and strap coupons.** Print hinges at 3, 5 and 8 mm long and straps at 0.2 and 0.4 mm, then cycle them on a servo until they break. *Go:* 10,000 cycles without cracking.
-3. **One leg.** Strap, sector, spring and arm. *Go:* the arm returns to within 0.1°, which is about 0.15 mm at the tool†.
-4. **Whole delta with a pen.** Dot a grid on paper, scan it, and fit the real link lengths to correct the model. *Go:* 0.15 mm repeatability.
+2. **Flexure coupons.** Print 0.4 mm leaves at 6, 8 and 10 mm long, then bend them through 60° on a servo until they break. *Go:* 10,000 cycles without cracking.
+3. **One arm and forearm.** *Go:* the arm returns to within 0.5°.
+4. **Whole delta with a pen.** Dot a grid on paper, scan it, and fit the real link lengths to correct the model. *Go:* 0.4 mm repeatability, or decide what to upgrade.
 5. **Gel on press-on tips.** Flat first, then curved, then line up by camera.
 6. **A real nail.**
 
 ## Design notes
 
-- **Print hinges on edge**, so filament runs along the leaf and not across it. One 0.4 mm nozzle line is about one hinge thickness.
-- **Hinge length:** at 0.4 mm thick, the hip hinge sees 1.07% strain at 5 mm long and 0.67% at 8 mm†. Aim below 1% until the coupons give a real limit. PETG also creeps, so avoid parking it bent.
-- **Hinges need two directions.** The forearms also tilt sideways by up to 7°†.
+- **Keep filament running along the leaf**, not across it, whether it prints flat or on edge.
+- **PETG creeps**, so avoid parking the leaves bent.
 - **Skip the PCA9685 servo board.** At 50 Hz its step is 4.9 µs, about as coarse as the MG90S dead band. Drive the servos from hardware timers on an RP2040 or ESP32.
-- **Not modelled yet:** link collisions, hinge stiffness, sag, and the way a flexure's pivot point shifts as it bends.
 
 ## Open questions
 
-1. Which servos do we have, SG90 or MG90S? This decides whether 0.15 mm is realistic.
-2. Is 9 g servos a firm rule, or is a small geared stepper acceptable if the servos fall short?
-3. One nail at a time, or a whole hand without repositioning?
-4. Which CAD tool should hold the source files?
-5. Which licence? None has been chosen, so nobody else can reuse this yet.
+1. How well do our own servos repeat? The bench test above answers this.
+2. How many cycles does a 0.4 mm PETG leaf survive at a 59° swing?
+3. Which licence? None has been chosen, so nobody else can reuse this yet.

@@ -63,24 +63,28 @@ def commands(split=False, parts=G.PARTS):
     """split=False: finished parts, leg parts patterned. split=True: leg 1's links in the leg frame."""
     cmds, bodies = [], {}
     for p in parts:
-        # feature names are unique per body; leg parts are modelled at leg 1, then patterned
-        place = (lambda s: turned(s, G.AZIMUTHS[0])) if p.legs and not split else (lambda s: s)
+        if p.legs and not split:
+            legs = [G.AZIMUTHS[0]]                  # modelled at leg 1, then patterned
+        else:
+            legs = [None] if split else G.AZIMUTHS
         seen = {}
-        for op, items in (("join", p.add), ("cut", p.cut)):
-            for i, (s, seg) in enumerate(items):
-                if split and seg == "leaf":
-                    continue
+        for stage, op, items in (("add", "join", p.add), ("cut", "cut", p.cut), ("late", "join", p.late)):
+            for i, (s, seg, per_leg) in enumerate(items):
                 body = f"{p.name}__{seg}" if split else p.name
-                first = body not in seen
-                seen.setdefault(body, 0)
-                seen[body] += 1
-                cmds += solid(place(s), f"{body} {op}{i+1}", "new" if first else op, body)
-        for body in seen:
-            bodies[body] = p
+                for k, az in enumerate(legs if per_leg else [None]):
+                    first = body not in seen
+                    seen.setdefault(body, per_leg and seg != "body")
+                    # inside a one-off part such as the frame, "body" is the whole thing: draw every leg
+                    spin = G.AZIMUTHS if split and per_leg and seg == "body" and not p.legs else [az]
+                    for n, a in enumerate(spin):
+                        cmds += solid(turned(s, a) if a is not None else s, f"{body} {stage}{i+1}.{k}{n}",
+                                      "new" if first and not n else op, body)
+        for body, per_leg in seen.items():
+            bodies[body] = (p, p.legs or per_leg)
             cmds.append(("appearance.assign", {"bodies": [body], "color": p.color}))
-    if not split:
-        legs = [p.name for p in G.PARTS if p.legs]
-        cmds.append(("solid.pattern.circular", {"bodies": legs, "axis": "Z", "count": 3, "name": "Three legs"}))
+    pattern = [p.name for p in parts if p.legs]
+    if pattern and not split:
+        cmds.append(("solid.pattern.circular", {"bodies": pattern, "axis": "Z", "count": 3, "name": "Three legs"}))
     return cmds, bodies
 
 
@@ -143,24 +147,25 @@ def build_parts(out):
 
 def build_flat(out):
     cmds, _ = commands(split=False, parts=G.FLAT)
-    cmds = [c for c in cmds if c[0] != "solid.pattern.circular"]
     for p in G.FLAT:
         cmds.append(("file.export_stl", {"path": str(HERE / "stl" / f"{slug(p.name)}.stl"), "bodies": [p.name]}))
     (HERE / "stl").mkdir(exist_ok=True)
-    run(cmds, out / "flat.json", "--quiet")
-    return "built flat strap and loop", [(p, lay_flat(HERE / "stl" / f"{slug(p.name)}.stl", (0, 0, -1))) for p in G.FLAT]
+    run(cmds, out / "flat.json", "--quiet", "--json-out", out / "flat-measure.json")
+    return "built the flat star", [(p, lay_flat(HERE / "stl" / f"{slug(p.name)}.stl", (0, 0, -1))) for p in G.FLAT]
 
 
 def build_links(out):
     cmds, bodies = commands(split=True)
     (out / "links").mkdir(parents=True, exist_ok=True)
     meta = []
-    for body, p in bodies.items():
+    for body, (p, per_leg) in bodies.items():
+        if body.endswith("__leaf"):          # only measured; the renderer draws leaves bent
+            continue
         path = out / "links" / f"{slug(body)}.stl"
         cmds.append(("file.export_stl", {"path": str(path), "bodies": [body], "chord": 0.02}))
-        meta.append({"file": path.name, "part": p.name, "link": body.split("__")[1], "legs": p.legs,
+        meta.append({"file": path.name, "part": p.name, "link": body.split("__")[1], "legs": per_leg,
                      "color": p.color, "mat": p.mat})
-    run(cmds, out / "links.json", "--quiet")
+    run(cmds, out / "links.json", "--quiet", "--json-out", out / "links-measure.json")
     (out / "links" / "links.json").write_text(json.dumps({"links": meta, "screws": G.SCREWS}, indent=1))
     return f"exported {len(meta)} links", []
 
