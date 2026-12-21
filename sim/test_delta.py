@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from delta import BASELINE, BASELINE_Z, Delta, workspace
+from delta import AZIMUTHS, BASELINE, BASELINE_Z, Delta, workspace
 
 
 class DeltaTest(unittest.TestCase):
@@ -11,11 +11,15 @@ class DeltaTest(unittest.TestCase):
             for a, b in zip(p, q):
                 self.assertAlmostEqual(a, b, places=6)
 
-    def test_forearm_length_is_preserved(self):
+    def test_leg_closes_over_workspace(self):
         for p in workspace(BASELINE_Z):
-            for i, t in enumerate(BASELINE.ik(p)):
-                k = BASELINE.knee(t, math.radians(120 * i))
-                self.assertAlmostEqual(math.dist(p, k), BASELINE.forearm, places=9)
+            for t, az in zip(BASELINE.ik(p), AZIMUTHS):
+                self.assertAlmostEqual(BASELINE._residual(p, t, az), 0, places=9)
+
+    def test_no_gap_is_a_textbook_delta(self):
+        d, p = Delta(20, 40, 80), (7.0, 3.0, -78.0)
+        for t, az in zip(d.ik(p), AZIMUTHS):
+            self.assertAlmostEqual(math.dist(p, d.knee(t, az)), 80, places=9)
 
     def test_jacobian_matches_finite_difference(self):
         p, h = (6.0, -4.0, BASELINE_Z + 3), 1e-6

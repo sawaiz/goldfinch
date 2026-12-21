@@ -2,7 +2,8 @@
 """Rotary-delta kinematics and precision budget for goldfinch. Standard library only.
 
 Frame: millimetres, z up, origin at the centre of the hip-hinge plane. The tool hangs
-below, so z is negative. Leg i sits at azimuth 0/120/240 deg. Arm angle theta is
+below, so z is negative. Legs sit at azimuth 270/30/150 deg, so
+one faces the user (-y) and the posts stand between them. Arm angle theta is
 measured down from horizontal, with the arm pointing outward.
 
     python3 sim/delta.py            budget for the baseline geometry
@@ -13,14 +14,29 @@ import itertools
 import math
 from dataclasses import dataclass
 
-AZIMUTHS = tuple(math.radians(a) for a in (0, 120, 240))
+AZIMUTHS = tuple(math.radians(a) for a in (270, 30, 150))
 
 
 @dataclass(frozen=True)
 class Delta:
-    offset: float   # hip radius minus platform (ankle) radius
-    arm: float      # hip hinge to knee hinge
-    forearm: float  # knee hinge to ankle hinge
+    """gap = 0 is a textbook delta with ball joints at the knee and ankle.
+
+    A printed forearm cannot have ball joints. Each end has one leaf that folds and, `gap`
+    further along, a pair of leaves that lets the rods shear sideways. The leg length seen
+    in the leg's own plane is then 2*gap + sqrt(rod^2 - y^2).
+    """
+    offset: float     # hip radius minus platform (ankle) radius
+    arm: float        # hip hinge to knee hinge
+    forearm: float    # knee hinge to ankle hinge, straight
+    gap: float = 0.0  # folding hinge to sideways hinge, at each end
+
+    @property
+    def rod(self):
+        return self.forearm - 2 * self.gap
+
+    def reach(self, y):
+        """In-plane knee-to-ankle distance when the ankle is y mm sideways."""
+        return 2 * self.gap + math.sqrt(self.rod**2 - y*y)
 
     def _leg_frame(self, p, az):
         x, y, z = p
@@ -33,8 +49,10 @@ class Delta:
         for az in AZIMUTHS:
             x, y, z = self._leg_frame(p, az)
             e = x - self.offset
+            if abs(y) >= self.rod:
+                return None
             # e*cos(t) - z*sin(t) = k
-            k = (e*e + y*y + z*z + self.arm**2 - self.forearm**2) / (2 * self.arm)
+            k = (e*e + z*z + self.arm**2 - self.reach(y)**2) / (2 * self.arm)
             r = math.hypot(e, z)
             if abs(k) > r:
                 return None
@@ -46,24 +64,37 @@ class Delta:
         rad = self.offset + self.arm * math.cos(theta)
         return rad * math.cos(az), rad * math.sin(az), -self.arm * math.sin(theta)
 
+    def forearm_angle(self, p, theta, az):
+        """In-plane direction of the forearm from knee to ankle (rad, negative is down)."""
+        x, _, z = self._leg_frame(p, az)
+        f = math.atan2(z + self.arm*math.sin(theta), x - self.offset - self.arm*math.cos(theta))
+        return f if f < 0 else f - 2*math.pi
+
+    def _residual(self, p, theta, az):
+        """Half of (reach^2 - in-plane distance^2); zero when the leg closes."""
+        x, y, z = self._leg_frame(p, az)
+        ex = x - self.offset - self.arm*math.cos(theta)
+        ez = z + self.arm*math.sin(theta)
+        return (self.reach(y)**2 - ex*ex - ez*ez) / 2
+
     def _rows(self, p, thetas):
         """Rows a (3x3) and b (3) of a.dp = b*dtheta."""
         a, b = [], []
         for t, az in zip(thetas, AZIMUTHS):
-            u = [pi - ki for pi, ki in zip(p, self.knee(t, az))]
-            dk = (-self.arm * math.sin(t) * math.cos(az),
-                  -self.arm * math.sin(t) * math.sin(az),
-                  -self.arm * math.cos(t))
-            a.append(u)
-            b.append(sum(ui * di for ui, di in zip(u, dk)))
+            x, y, z = self._leg_frame(p, az)
+            c, s = math.cos(az), math.sin(az)
+            ex = x - self.offset - self.arm*math.cos(t)
+            ez = z + self.arm*math.sin(t)
+            ey = y * self.reach(y) / math.sqrt(self.rod**2 - y*y)
+            a.append((ex*c - ey*s, ex*s + ey*c, ez))
+            b.append(-self.arm * (ex*math.sin(t) + ez*math.cos(t)))
         return a, b
 
     def fk(self, thetas, guess=None):
         """Tool point for the given arm angles, by Newton iteration."""
         p = list(guess or (0.0, 0.0, -self.forearm))
         for _ in range(50):
-            res = [(self.forearm**2 - sum((pi - ki)**2 for pi, ki in
-                    zip(p, self.knee(t, az)))) / 2 for t, az in zip(thetas, AZIMUTHS)]
+            res = [self._residual(p, t, az) for t, az in zip(thetas, AZIMUTHS)]
             a, _b = self._rows(p, thetas)
             step = solve3(a, res)
             p = [pi + si for pi, si in zip(p, step)]
@@ -104,7 +135,7 @@ def workspace(z_mid, dia=20.0, height=10.0):
 
 def analyse(robot, z_mid, dia=20.0, height=10.0):
     """Hinge swings and worst-case error gain over the workspace, or None."""
-    thetas, knees, sides, gain_xy, gain_z = [], [], [], 0.0, 0.0
+    thetas, knees, ankles, sides, gain_xy, gain_z = [], [], [], [], 0.0, 0.0
     for p in workspace(z_mid, dia, height):
         ts = robot.ik(p)
         if ts is None:
@@ -112,10 +143,10 @@ def analyse(robot, z_mid, dia=20.0, height=10.0):
         thetas += ts
         for t, az in zip(ts, AZIMUTHS):
             x, y, z = robot._leg_frame(p, az)
-            fx = robot.offset + robot.arm*math.cos(t) - x
-            fz = -robot.arm*math.sin(t) - z
-            knees.append(math.atan2(fz, fx) + t)
-            sides.append(abs(math.asin(y / robot.forearm)))
+            f = robot.forearm_angle(p, t, az)
+            knees.append(f + t)
+            ankles.append(f)
+            sides.append(abs(math.asin(y / robot.rod)))
         j = robot.jacobian(p)
         for s in itertools.product((-1, 1), repeat=3):
             d = [sum(s[i]*j[i][k] for i in range(3)) for k in range(3)]
@@ -125,6 +156,7 @@ def analyse(robot, z_mid, dia=20.0, height=10.0):
     return {"theta_min": deg(min(thetas)), "theta_max": deg(max(thetas)),
             "hip_swing": deg(max(thetas) - min(thetas)),
             "knee_swing": deg(max(knees) - min(knees)), "side": deg(max(sides)),
+            "ankle_swing": deg(max(ankles) - min(ankles)),
             # mm of tool error if every arm is wrong by 1 deg in the worst direction
             "xy_per_deg": gain_xy * math.pi/180, "z_per_deg": gain_z * math.pi/180}
 
@@ -134,7 +166,7 @@ def hinge_strain(thickness, length, swing_deg):
     return thickness * math.radians(swing_deg / 2) / (2 * length)
 
 
-BASELINE, BASELINE_Z = Delta(offset=20, arm=40, forearm=80), -80.0
+BASELINE, BASELINE_Z = Delta(offset=20, arm=40, forearm=80, gap=11), -80.0
 SERVO_TRAVEL = 150.0  # usable degrees, staying off the end stops
 
 
@@ -150,10 +182,10 @@ def report(robot=BASELINE, z=BASELINE_Z):
     for e in (2.0, 1.0, 0.5, 0.25):
         print(f"  {e:9.2f}{e*a['xy_per_deg']:12.2f}{e*a['z_per_deg']:11.2f}"
               f"{e*a['xy_per_deg']/ratio:13.3f}{e*a['z_per_deg']/ratio:12.3f}")
-    print("\n  hinge strain at 0.4 mm thick (hip / knee)")
-    for length in (3, 5, 8):
-        print(f"  {length} mm long: {100*hinge_strain(.4, length, a['hip_swing']):.2f} % / "
-              f"{100*hinge_strain(.4, length, a['knee_swing']):.2f} %")
+    print("\n  hinge strain as designed")
+    for name, thick, length, swing in (("hip", .45, 8, a["hip_swing"]), ("knee", .4, 6, a["knee_swing"]),
+                                       ("ankle", .4, 6, a["ankle_swing"]), ("side", .45, 6, 2*a["side"])):
+        print(f"  {name:6s} {thick} x {length} mm  {100*hinge_strain(thick, length, swing):.2f} %")
 
 
 def search():

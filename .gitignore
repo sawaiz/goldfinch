@@ -4,3 +4,8 @@ __pycache__/
 *.gcode
 *.bgcode
 .pio/
+cad/build/
+cad/stl/
+cad/*.step
+*.sc.bak
+render/out/
