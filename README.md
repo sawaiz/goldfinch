@@ -6,7 +6,9 @@ A small delta robot that dots gel polish onto a nail. Three 9 g servos drive it,
 
 **Status: designed and simulated, not built.** Nothing has been printed or measured yet.
 
-![The robot dotting a flower](docs/img/loop.webp)
+![The robot dotting a flower](docs/img/loop.gif)
+
+[Full-size clip (MP4)](docs/img/loop.mp4)
 
 ## The design
 
@@ -27,6 +29,7 @@ The forearms and tool platform print flat as one piece, then fold up. [docs/desi
 ## Where to look
 
 - [docs/design.md](docs/design.md): how it works, parts list, printing and assembly
+- [cad/stl/](cad/stl): files to print, already turned the right way up
 - [docs/ideas.md](docs/ideas.md): background, alternatives and the test plan
 - [cad/goldfinch.sc](cad/goldfinch.sc): the SolidCraft model, generated from [cad/design.py](cad/design.py)
 - [sim/delta.py](sim/delta.py): motion, workspace, flexure strain and servo error

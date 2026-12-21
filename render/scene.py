@@ -253,7 +253,7 @@ elif arg.shot == "flat":
     star.data.materials.append(dress("Star", G.YELLOW, "PETG"))
     star.location.z = G.Z0
     stage(G.Z0)
-    camera((-45, -175, G.Z0 + 190), (0, 2, G.Z0), 48)
+    camera((-45, -205, G.Z0 + 240), (0, -13, G.Z0), 46)
     r.resolution_x, r.resolution_y = 1600, 1100
     still(arg.out)
 else:
